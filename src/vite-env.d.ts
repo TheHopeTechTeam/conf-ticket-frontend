@@ -36,6 +36,9 @@ interface ImportMetaEnv {
 
   /** URL to be passed to TapPay for backend notification re payment status */
   readonly VITE_TAPPAY_BACKEND_NOTIFY_URL: string;
+
+  /** Sentry DSN（沿用後端 conf-ticket 專案）；未設定時不啟用 Sentry */
+  readonly VITE_SENTRY_DSN?: string;
 }
 
 interface ImportMeta {
