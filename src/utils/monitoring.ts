@@ -26,8 +26,14 @@ export const initMonitoring = () => {
       new RegExp(`^${escapeRegExp(window.location.origin)}/api/`),
     ],
     // 後端會沿用前端的取樣決定，付款頁需全取樣才能在 Sentry 看到完整前後端 trace
-    tracesSampler: ({ location }) =>
-      location?.pathname.startsWith(ROUTES.PAYMENT) ? 1 : 0.1,
+    // v11 browser SDK 不提供 samplingContext.location，且 span streaming 下 pageload / navigation
+    // span 的 name 是固定的 "Pageload" / "Navigation"，因此以目前所在頁面判斷（name 為路徑時也一併參考）
+    tracesSampler: ({ name }) =>
+      [name, window.location.pathname].some(path =>
+        path?.startsWith(ROUTES.PAYMENT)
+      )
+        ? 1
+        : 0.1,
   });
 };
 
