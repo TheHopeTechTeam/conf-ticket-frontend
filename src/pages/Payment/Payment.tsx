@@ -28,6 +28,7 @@ import { MAIL, MODE, STATUS } from '../../constants/common';
 import { ROUTES } from '../../constants/routes';
 import { useAuthContext } from '../../contexts/AuthContext';
 import { useLoading } from '../../contexts/LoadingContext';
+import { reportGetPrimeFailure } from '../../utils/monitoring';
 import './Payment.scss';
 import { TICKET_STATUS } from '../../constants/tickets';
 
@@ -283,6 +284,12 @@ export const Payment: React.FC = () => {
     TPDirect.card.getPrime(async (result: any) => {
       if (result.status !== 0) {
         console.error('getPrime failed', result);
+        reportGetPrimeFailure({
+          method: 'credit_card',
+          status: result.status,
+          msg: result.msg,
+          orderId: createdOrderId,
+        });
         finishWithError('取得付款資訊失敗，請重新檢查信用卡資訊');
         return;
       }

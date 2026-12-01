@@ -3,6 +3,7 @@ import { SUPPORTED_NETWORKS } from '../constants/payment';
 import { ROUTES } from '../constants/routes';
 import { useLoading } from '../contexts/LoadingContext';
 import { PaymentData, PaymentReadyState } from '../types/payment';
+import { pickTapPayError, reportGetPrimeFailure } from '../utils/monitoring';
 import { usePaymentResult } from './usePaymentResult';
 
 declare global {
@@ -72,6 +73,7 @@ export const usePaymentMethods = (
       window.TPDirect.googlePay.getPrime(async function (err: any, prime: any) {
         if (err) {
           console.error('Google Pay getPrime error:', err);
+          reportGetPrimeFailure({ method: 'google_pay', ...pickTapPayError(err) });
           finishWithError('Google Pay 付款失敗，請重試或選擇其他付款方式');
           return;
         }
@@ -88,6 +90,7 @@ export const usePaymentMethods = (
       });
     } catch (error: any) {
       console.error('啟動 Google Pay 失敗', error);
+      reportGetPrimeFailure({ method: 'google_pay', error });
       finishWithError('Google Pay 付款失敗，請重試或選擇其他付款方式');
     }
   }, [paymentData, user, navigate, showLoading, finishWithError, createOrder, pay]);
@@ -173,6 +176,11 @@ export const usePaymentMethods = (
           console.error('Apple Pay getPrime error:', result);
           console.error('Error status:', result.status);
           console.error('Error message:', result.msg);
+          reportGetPrimeFailure({
+            method: 'apple_pay',
+            status: result.status,
+            msg: result.msg,
+          });
 
           // 設定詳細錯誤資訊
           const errorDetails = `Apple Pay Error:\nStatus: ${result.status}\nMessage: ${result.msg}\nMerchant ID: ${import.meta.env.VITE_APPLE_MERCHANT_ID}`;
@@ -202,6 +210,7 @@ export const usePaymentMethods = (
       });
     } catch (error: any) {
       console.error('啟動 Apple Pay 失敗', error);
+      reportGetPrimeFailure({ method: 'apple_pay', error });
       finishWithError('Apple Pay 付款失敗，請重試或選擇其他付款方式');
     }
   }, [
