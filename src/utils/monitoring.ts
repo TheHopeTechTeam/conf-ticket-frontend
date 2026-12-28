@@ -1,6 +1,13 @@
 import * as Sentry from '@sentry/react';
 
 import { ROUTES } from '../constants/routes';
+import {
+  buildGetPrimeReport,
+  buildPaymentApiReport,
+  type GetPrimeFailureInput,
+  type MessageReport,
+  type PaymentApiFailureInput,
+} from './paymentReport';
 
 const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -37,54 +44,44 @@ export const initMonitoring = () => {
   });
 };
 
-export type PrimePaymentMethod = 'credit_card' | 'google_pay' | 'apple_pay';
+export type { PrimePaymentMethod } from './paymentReport';
 
-interface GetPrimeFailure {
-  method: PrimePaymentMethod;
-  /** TapPay 回傳的 status / msg；Google Pay 的 err 物件格式不固定，盡量取出 */
-  status?: unknown;
-  msg?: unknown;
-  /** 信用卡流程在 getPrime 前已建立訂單，Google / Apple Pay 則尚未建立 */
-  orderId?: string | number;
-  error?: unknown;
-}
+const captureReport = (message: string, report: MessageReport) =>
+  Sentry.captureMessage(message, {
+    level: report.level,
+    fingerprint: report.fingerprint,
+    tags: report.tags,
+    extra: report.extra,
+  });
 
 /**
  * 回報 TapPay getPrime 失敗。只送 status / msg / 付款方式 / orderId，不送任何卡片資料。
+ * 使用者主動取消付款視窗以 info 回報，不計入錯誤。
  */
-export const reportGetPrimeFailure = ({
-  method,
-  status,
-  msg,
-  orderId,
-  error,
-}: GetPrimeFailure) => {
-  Sentry.captureMessage('TapPay getPrime failed', {
-    level: 'error',
-    fingerprint: [
-      'tappay-getprime-failed',
-      method,
-      String(status ?? 'unknown'),
-    ],
-    tags: {
-      payment_method: method,
-      tappay_status: String(status ?? 'unknown'),
-      ...(orderId !== undefined && { order_id: String(orderId) }),
-    },
-    extra: {
-      msg,
-      ...(error !== undefined && {
-        error: error instanceof Error ? error.message : String(error),
-      }),
-    },
-  });
-};
+export const reportGetPrimeFailure = (failure: GetPrimeFailureInput) =>
+  captureReport('TapPay getPrime failed', buildGetPrimeReport(failure));
 
-/** 從 TapPay 回傳的錯誤物件中取出 status / msg（格式不保證，取不到就留空） */
+/** 回報付款 API（payments/create）失敗或結果不明。只送訂單 ID、HTTP status 與錯誤碼。 */
+export const reportPaymentApiFailure = (failure: PaymentApiFailureInput) =>
+  captureReport('Payment API failed', buildPaymentApiReport(failure));
+
+/** 回報 Apple Pay 不可用（例如 Apple 錢包沒有可用卡片）。 */
+export const reportApplePayUnavailable = (reason: 'no_active_card') =>
+  Sentry.captureMessage('Apple Pay unavailable', {
+    level: 'info',
+    fingerprint: ['apple-pay-unavailable', reason],
+    tags: { payment_method: 'apple_pay', apple_pay_unavailable: reason },
+  });
+
+/** 從 TapPay 回傳的錯誤物件中取出 status / msg / originalError（格式不保證，取不到就留空） */
 export const pickTapPayError = (err: unknown) => {
   if (err && typeof err === 'object') {
-    const { status, msg } = err as { status?: unknown; msg?: unknown };
-    return { status, msg };
+    const { status, msg, originalError } = err as {
+      status?: unknown;
+      msg?: unknown;
+      originalError?: unknown;
+    };
+    return { status, msg, originalError };
   }
-  return { status: undefined, msg: err };
+  return { status: undefined, msg: err, originalError: undefined };
 };

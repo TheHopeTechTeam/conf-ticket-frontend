@@ -295,11 +295,12 @@ export const Payment: React.FC = () => {
       }
 
       // 依回應判斷同步成功（200，無 redirectUrl）或 3DS 導轉（202）
-      await paymentResult.pay(createdOrderId, result.card.prime, {
-        name: cardholderName,
-        email: user.email,
-        tel: user.tel,
-      });
+      await paymentResult.pay(
+        createdOrderId,
+        result.card.prime,
+        { name: cardholderName, email: user.email, tel: user.tel },
+        'credit_card'
+      );
     });
   };
 
