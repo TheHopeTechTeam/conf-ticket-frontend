@@ -4,6 +4,8 @@ import { STATUS } from '../constants/common';
 import { TICKET_STATUS } from '../constants/tickets';
 import { useLoading } from '../contexts/LoadingContext';
 import { PaymentData } from '../types/payment';
+import { reportPaymentApiFailure } from '../utils/monitoring';
+import type { PrimePaymentMethod } from '../utils/paymentReport';
 import {
   isHttpError,
   isPossiblyChargedError,
@@ -128,7 +130,12 @@ export const usePaymentResult = (
 
   /** 呼叫付款 API 並依結果收尾（成功／3DS 導轉／確定失敗／結果不明） */
   const pay = useCallback(
-    async (orderId: string, prime: string, payer: Payer) => {
+    async (
+      orderId: string,
+      prime: string,
+      payer: Payer,
+      method: PrimePaymentMethod
+    ) => {
       showLoading('處理付款中...');
       try {
         const paymentResponse = await apiService.payment.postPayment({
@@ -147,6 +154,11 @@ export const usePaymentResult = (
             finishWithSuccess();
             return;
           case 'unknown':
+            reportPaymentApiFailure({
+              method,
+              orderId,
+              outcome: 'unknown_response',
+            });
             finishWithPending();
             return;
         }
@@ -154,16 +166,34 @@ export const usePaymentResult = (
         console.error('付款處理失敗', error);
         if (isHttpError(error)) {
           if (isPossiblyChargedError(error)) {
+            reportPaymentApiFailure({
+              method,
+              orderId,
+              outcome: 'possibly_charged',
+              error,
+            });
             // TapPay 已扣款但 BE 寫入付款紀錄失敗：不可讓使用者重試，避免重複扣款
             finishWithPending();
             return;
           }
           // 後端明確回錯誤（例如 TapPay 失敗，未扣款）：確定失敗，可重試。
           // BE 訊息已由全域提示框顯示，不再另開付款頁提示框
+          reportPaymentApiFailure({
+            method,
+            orderId,
+            outcome: 'rejected',
+            error,
+          });
           finishWithError(null);
           return;
         }
         // 逾時或網路中斷：後端可能已扣款，不可當成失敗
+        reportPaymentApiFailure({
+          method,
+          orderId,
+          outcome: 'uncertain',
+          error,
+        });
         await confirmOrderAfterUncertainPayment(orderId);
       }
     },

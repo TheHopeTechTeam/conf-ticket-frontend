@@ -3,7 +3,15 @@ import { SUPPORTED_NETWORKS } from '../constants/payment';
 import { ROUTES } from '../constants/routes';
 import { useLoading } from '../contexts/LoadingContext';
 import { PaymentData, PaymentReadyState } from '../types/payment';
-import { pickTapPayError, reportGetPrimeFailure } from '../utils/monitoring';
+import {
+  pickTapPayError,
+  reportApplePayUnavailable,
+  reportGetPrimeFailure,
+} from '../utils/monitoring';
+import {
+  isUserCancelled,
+  resolveApplePayAvailability,
+} from '../utils/paymentReport';
 import { usePaymentResult } from './usePaymentResult';
 
 declare global {
@@ -22,7 +30,7 @@ export const usePaymentMethods = (
   setIsWarnDialogOpen: (isOpen: boolean) => void,
   setErrorDetails?: (details: string) => void
 ) => {
-  const { showLoading } = useLoading();
+  const { showLoading, hideLoading } = useLoading();
   const { finishWithError, createOrder, pay } = paymentResult;
 
   const checkGooglePayAvailability = useCallback(() => {
@@ -73,7 +81,10 @@ export const usePaymentMethods = (
       window.TPDirect.googlePay.getPrime(async function (err: any, prime: any) {
         if (err) {
           console.error('Google Pay getPrime error:', err);
-          reportGetPrimeFailure({ method: 'google_pay', ...pickTapPayError(err) });
+          reportGetPrimeFailure({
+            method: 'google_pay',
+            ...pickTapPayError(err),
+          });
           finishWithError('Google Pay 付款失敗，請重試或選擇其他付款方式');
           return;
         }
@@ -82,18 +93,27 @@ export const usePaymentMethods = (
         const orderId = await createOrder(paymentData, user.id);
         if (!orderId) return;
 
-        await pay(orderId, prime, {
-          name: user.name,
-          email: user.email,
-          tel: user.tel,
-        });
+        await pay(
+          orderId,
+          prime,
+          { name: user.name, email: user.email, tel: user.tel },
+          'google_pay'
+        );
       });
     } catch (error: any) {
       console.error('啟動 Google Pay 失敗', error);
       reportGetPrimeFailure({ method: 'google_pay', error });
       finishWithError('Google Pay 付款失敗，請重試或選擇其他付款方式');
     }
-  }, [paymentData, user, navigate, showLoading, finishWithError, createOrder, pay]);
+  }, [
+    paymentData,
+    user,
+    navigate,
+    showLoading,
+    finishWithError,
+    createOrder,
+    pay,
+  ]);
 
   const checkApplePayAvailability = useCallback(async () => {
     if (!paymentData) return;
@@ -145,11 +165,23 @@ export const usePaymentMethods = (
       );
     });
 
-    if (!result.browserSupportPaymentRequest) {
+    const availability = resolveApplePayAvailability(result);
+
+    if (availability === 'unsupported') {
       updatePaymentReady({ isApplePayReady: false });
       setWarnMessage('此裝置不支援 Apple Pay');
       setIsWarnDialogOpen(true);
       return;
+    }
+
+    // 沒有可用卡片時 getPrime 會失敗（401）。只提示、不停用按鈕，
+    // 避免 canMakePayment 在部分瀏覽器誤判時把真的有卡的使用者擋掉
+    if (availability === 'no_active_card') {
+      reportApplePayUnavailable('no_active_card');
+      setWarnMessage(
+        '尚未偵測到 Apple 錢包中的可用卡片，請先新增卡片，或改用其他付款方式'
+      );
+      setIsWarnDialogOpen(true);
     }
 
     updatePaymentReady({ isApplePayReady: true });
@@ -180,7 +212,14 @@ export const usePaymentMethods = (
             method: 'apple_pay',
             status: result.status,
             msg: result.msg,
+            originalError: result.originalError,
           });
+
+          // 使用者自己關閉 Apple Pay 面板：不是失敗，不顯示錯誤，回到付款表單
+          if (isUserCancelled(result.originalError)) {
+            hideLoading();
+            return;
+          }
 
           // 設定詳細錯誤資訊
           const errorDetails = `Apple Pay Error:\nStatus: ${result.status}\nMessage: ${result.msg}\nMerchant ID: ${import.meta.env.VITE_APPLE_MERCHANT_ID}`;
@@ -202,11 +241,12 @@ export const usePaymentMethods = (
         if (!orderId) return;
 
         // 依回應判斷同步成功或 3DS 導轉（202 不可直接顯示成功）
-        await pay(orderId, result.prime, {
-          name: user.name,
-          email: user.email,
-          tel: user.tel,
-        });
+        await pay(
+          orderId,
+          result.prime,
+          { name: user.name, email: user.email, tel: user.tel },
+          'apple_pay'
+        );
       });
     } catch (error: any) {
       console.error('啟動 Apple Pay 失敗', error);
@@ -218,6 +258,7 @@ export const usePaymentMethods = (
     user,
     navigate,
     showLoading,
+    hideLoading,
     finishWithError,
     createOrder,
     pay,
